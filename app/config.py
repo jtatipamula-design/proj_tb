@@ -26,6 +26,8 @@ if not JWT_SECRET:
     raise SystemExit("JWT_SECRET environment variable is not set. Add a long random value to .env (or Render env vars).")
 
 PORT = int(os.environ.get("PORT", 10000))
+# shortcut: login limits and the auth/schema/lookup caches live in each process's memory, so with WORKERS > 1
+# logout, role changes and cache clears reach only one process (up to 60 s stale) and login limits multiply; move that state to the database before raising it
 WORKERS = int(os.environ.get("WORKERS", 1))
 
 # Enterprise Performance In-Memory Caches Configurations
