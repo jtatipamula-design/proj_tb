@@ -7,9 +7,9 @@ from asyncpg import exceptions as pgexc
 from sanic import Blueprint, response
 from sanic.exceptions import NotFound
 from app.config import logger, ADMIN_ONLY_TABLES, READ_ONLY_TABLES
-from app.utils import quote_ident, add_security_headers, _sanitize_payload, get_client_ip, validate_uploaded_file, get_approval_workflow_info, get_approval_setup, approval_record_id, workflow_status_column, audit_stamp, find_audit_column, log_audit_event, dispatch_notification, validate_csrf_token, safe_cast_pk, validate_password_strength
+from app.utils import quote_ident, add_security_headers, _sanitize_payload, PayloadError, get_client_ip, validate_uploaded_file, get_approval_workflow_info, get_approval_setup, approval_record_id, workflow_status_column, audit_stamp, find_audit_column, log_audit_event, dispatch_notification, validate_csrf_token, safe_cast_pk, validate_password_strength
 from app.auth import check_auth, check_login_rate_limit, record_login_attempt
-from app.database import get_pk_column, get_table_columns, invalidate_caches_for_table, SCHEMA_CACHE
+from app.database import get_pk_column, get_table_columns, invalidate_caches_for_table, get_check_options, SCHEMA_CACHE
 import urllib.parse
 import hashlib
 
@@ -88,6 +88,22 @@ def apply_workflow_status_rule(clean_data, schema_map, is_insert):
     if is_insert:
         max_len = schema_map[status_col].get('character_maximum_length') or 10
         clean_data[status_col] = WORKFLOW_TARGETS['RECALL'][0 if max_len >= 3 else 1]
+
+def retire_target(columns, allowed):
+    """(column, value) that marks a record retired, or None if the table has no way to retire one.
+    allowed: {column: values its CHECK list permits}; a status limited to e.g. Pass/Fail/OOS is skipped."""
+    for c in columns:
+        cname = c['column_name'].lower()
+        dtype = (c.get('data_type') or '').lower()
+        if cname.endswith('_status') or cname == 'status':
+            val = 'I' if c.get('character_maximum_length') == 1 else 'INA'
+            if not allowed.get(c['column_name']) or val in allowed[c['column_name']]:
+                return c['column_name'], val
+        elif cname in ('is_active', 'active') or cname.endswith('_active'):
+            return c['column_name'], False if dtype == 'boolean' else ('0' if dtype in ('integer', 'smallint') else 'N')
+        elif cname in ('deleted_at', 'deleted_date') or cname.endswith('_deleted_at'):
+            return c['column_name'], datetime.now()
+    return None
 
 def row_version_conflict(client_version, current_modified_at):
     """True when the client's `_row_version` (modified-at isoformat it loaded, '' if never modified)
@@ -225,58 +241,38 @@ async def process_api_action(request, table_name, pk_val):
 
         if method == 'DELETE':
             try:
-                # Dynamically inspect schema for soft-delete / status columns
-                status_col = None
-                status_val = None
-                for c in schema_map.values():
-                    cname = c['column_name'].lower()
-                    dtype = c.get('data_type', '').lower()
-                    maxlen = c.get('character_maximum_length')
-                    
-                    if cname.endswith('_status') or cname == 'status':
-                        status_col = c['column_name']
-                        status_val = 'I' if maxlen == 1 else 'INA'
-                        break
-                    elif cname in ('is_active', 'active') or cname.endswith('_is_active') or cname.endswith('_active'):
-                        status_col = c['column_name']
-                        status_val = False if dtype == 'boolean' else ('0' if dtype in ('integer', 'smallint') else 'N')
-                        break
-                    elif cname in ('deleted_at', 'deleted_date') or cname.endswith('_deleted_at'):
-                        status_col = c['column_name']
-                        status_val = datetime.now()
-                        break
+                allowed = {c: [o['id'] for o in await get_check_options(conn, table_name, c)] for c in schema_map}
+                target = retire_target(schema_map.values(), allowed)
+                if not target:
+                    return add_security_headers(response.json({"error": "Records on this screen cannot be deleted: it has no status to retire them with."}, status=409))
+                status_col, status_val = target
 
                 async with conn.transaction():
                     old_row = await lock_old_row()
                     locked = await approval_lock_response(old_row)
                     if locked:
                         return locked
-                    if status_col:
-                        set_parts = [f"{quote_ident(status_col)} = $1"]
-                        set_vals = [status_val]
-                        for col, val in audit_stamp(schema_map, user_id, session_username, datetime.now(), is_insert=False).items():
-                            set_parts.append(f"{quote_ident(col)} = ${len(set_vals)+1}")
-                            set_vals.append(val)
-                        set_vals.append(cast_pk)
-                        sc_sql, sc_vals = company_clause(scope, len(set_vals) + 1)
-                        q = f"UPDATE {q_table} SET {', '.join(set_parts)} WHERE {q_pk} = ${len(set_vals)}{sc_sql}"
-                        res = await conn.execute(q, *set_vals, *sc_vals)
-                    else:
-                        sc_sql, sc_vals = company_clause(scope, 2)
-                        res = await conn.execute(f"DELETE FROM {q_table} WHERE {q_pk} = $1{sc_sql}", cast_pk, *sc_vals)
+                    set_parts = [f"{quote_ident(status_col)} = $1"]
+                    set_vals = [status_val]
+                    for col, val in audit_stamp(schema_map, user_id, session_username, datetime.now(), is_insert=False).items():
+                        set_parts.append(f"{quote_ident(col)} = ${len(set_vals)+1}")
+                        set_vals.append(val)
+                    set_vals.append(cast_pk)
+                    sc_sql, sc_vals = company_clause(scope, len(set_vals) + 1)
+                    q = f"UPDATE {q_table} SET {', '.join(set_parts)} WHERE {q_pk} = ${len(set_vals)}{sc_sql}"
+                    res = await conn.execute(q, *set_vals, *sc_vals)
 
                     # Atomically write audit event
-                    action_type = 'SOFT_DELETE' if status_col else 'DELETE'
                     await log_audit_event(
-                        conn, table_name, str(cast_pk), action_type, 
-                        user_id, session_username, client_ip, 
-                        old_values=dict(old_row) if old_row else None, new_values=None
+                        conn, table_name, str(cast_pk), 'SOFT_DELETE',
+                        user_id, session_username, client_ip,
+                        old_values=dict(old_row) if old_row else None, new_values={status_col: status_val}
                     )
 
                 if res.endswith(" 0"):
                     return add_security_headers(response.json({"error": "Record not found"}, status=404))
                 invalidate_caches_for_table(table_name)
-                return add_security_headers(response.json({"status": "success", "soft_deleted": bool(status_col)}))
+                return add_security_headers(response.json({"status": "success", "soft_deleted": True}))
             except Exception as e:
                 logger.error(f"Delete error on {table_name}", exc_info=True)
                 msg, status = db_error_response(e, True)
@@ -352,7 +348,10 @@ async def process_api_action(request, table_name, pk_val):
                 else:
                     data_dict.pop('pus_pwd', None)
 
-        clean_data = _sanitize_payload(data_dict, pk_column, schema_map, is_update=(method == 'PUT'))
+        try:
+            clean_data = _sanitize_payload(data_dict, pk_column, schema_map, is_update=(method == 'PUT'))
+        except PayloadError as e:
+            return add_security_headers(response.json({"error": str(e)}, status=400))
         if method in ('POST', 'PUT') and await get_approval_setup(conn, table_name, user_id):
             apply_workflow_status_rule(clean_data, schema_map, is_insert=(method == 'POST'))
 
