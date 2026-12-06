@@ -97,6 +97,21 @@
             --glow-halo-cta: 0 0 0 3px rgba(252, 122, 155, 0.45), 0 0 16px 3px rgba(180, 126, 238, 0.25);
         }
 
+        /* Native dropdown lists: draw them in the active theme so options stay readable */
+        html { color-scheme: light; }
+        html.dark { color-scheme: dark; }
+        select option, select optgroup {
+            background-color: var(--surface-pure-white-cards);
+            color: var(--color-obsidian);
+        }
+        select option:checked {
+            background-color: var(--color-iris);
+            color: #ffffff;
+        }
+        select option:disabled {
+            color: var(--color-slate);
+        }
+
         /* Base Reset & Typography */
         body {
             font-family: var(--font-ui);

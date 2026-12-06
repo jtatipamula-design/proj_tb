@@ -39,6 +39,29 @@ def company_clause(scope, param_idx):
         return "", []
     return f" AND {quote_ident(col)} = ${param_idx}", [val]
 
+async def apply_org_scope(conn, clean_data, schema_map, pk_column, company, is_insert):
+    """Keep *_org_id values inside the user's company: fill a blank one on insert when the company
+    has exactly one org, and reject an org from another company. Returns an error message or None."""
+    if company is None:
+        return None
+    for col in schema_map:
+        if not col.endswith('_org_id') or col == pk_column:
+            continue
+        val = clean_data.get(col)
+        if val in (None, ''):
+            if is_insert:
+                orgs = await conn.fetch("SELECT pos_org_id FROM phc_orgs_t WHERE pos_company_id = $1 AND COALESCE(pos_status, 'ACT') = 'ACT' LIMIT 2", company)
+                if len(orgs) == 1:
+                    clean_data[col] = orgs[0]['pos_org_id']
+            continue
+        try:
+            org_id = int(str(val))
+        except ValueError:
+            return "Invalid organization."
+        if not await conn.fetchval("SELECT 1 FROM phc_orgs_t WHERE pos_org_id = $1 AND pos_company_id = $2", org_id, company):
+            return "That organization does not belong to your company."
+    return None
+
 def write_block_reason(table_name, role, module_name):
     """Why this role may not write this table through the CRUD API, or None if allowed."""
     if table_name in READ_ONLY_TABLES:
@@ -329,6 +352,9 @@ async def process_api_action(request, table_name, pk_val):
         company_col, user_company = scope
         if company_col and not (table_name == 'phc_screens_t' and role == 'ADM' and clean_data.get(company_col)):
             clean_data[company_col] = user_company
+        org_error = await apply_org_scope(conn, clean_data, schema_map, pk_column, user_company, is_insert=(method == 'POST'))
+        if org_error:
+            return add_security_headers(response.json({"error": org_error}, status=400))
 
         # Audit columns (created/modified by/at) always come from the session, never from the form.
         clean_data.update(audit_stamp(schema_map, user_id, session_username, datetime.now(), is_insert=(method == 'POST')))

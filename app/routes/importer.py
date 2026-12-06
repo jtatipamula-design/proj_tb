@@ -7,7 +7,7 @@ from app.config import logger, MAX_UPLOAD_SIZE
 from app.utils import render_template, quote_ident, add_security_headers, _sanitize_payload, get_client_ip, log_audit_event, validate_csrf_token, get_approval_setup, audit_stamp
 from app.auth import check_auth
 from app.database import get_pk_column, get_table_columns, invalidate_caches_for_table, SCHEMA_CACHE
-from app.routes.api import get_company_scope, write_block_reason, insert_pk_missing, apply_workflow_status_rule
+from app.routes.api import get_company_scope, apply_org_scope, write_block_reason, insert_pk_missing, apply_workflow_status_rule
 
 import_bp = Blueprint("import_routes")
 
@@ -161,6 +161,9 @@ async def import_upload(request, table_name):
             async with conn.transaction():
                 for row_no, raw in rows:
                     clean = build_insert_row(raw, table_name, schema_map, pk_column, scope, role, session_username, datetime.now(), user_id)
+                    org_error = await apply_org_scope(conn, clean, schema_map, pk_column, scope[1], is_insert=True)
+                    if org_error:
+                        raise CsvImportError(org_error, row=row_no)
                     if has_workflow:
                         apply_workflow_status_rule(clean, schema_map, is_insert=True)
                     if insert_pk_missing(schema_map, pk_column, clean):

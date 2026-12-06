@@ -332,6 +332,9 @@ async def render_form(request, table_name, is_update=False, pk_val=None):
 
             options = await get_dropdown_options(conn, table_name, cname, preloaded_lookups=lookup_map, company_id=user_company)
 
+            if not is_update and not val and cname.endswith('_org_id') and len(options) == 1:
+                val = options[0]['id']  # the user's company has one org: default to it
+
             json_options = None
             if table_name == 'phc_role_screen_assignment_t' and cname == 'prs_screen_id' and not is_update:
                 json_options = await get_dropdown_options(conn, table_name, cname, preloaded_lookups=lookup_map, company_id=user_company)

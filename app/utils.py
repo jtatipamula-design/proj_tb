@@ -192,6 +192,12 @@ def resolve_lookup_type(column_name: str) -> str:
     # 1. Universal status pattern
     if col_clean.endswith('_status') or col_clean == 'status':
         return "GEN_STATUS"
+
+    # Unit-of-measure codes share one lookup; *_uom_id columns are FKs to the UOM master instead.
+    if col_clean.endswith('uom_category'):
+        return "UOM_CLASS"
+    if 'uom' in col_clean and not col_clean.startswith('pum_') and not col_clean.endswith(('_id', '_flag')):
+        return "PCV_UOM"
         
     # 2. Strip standard 2-4 letter table prefixes if present (e.g., pbl_, prm_, plc_, psl_, ppm_)
     parts = col_clean.split('_')

@@ -171,6 +171,9 @@ async def preload_all_pks(conn):
     except Exception as e:
         logger.error(f"Error preloading PKs: {e}")
 
+# Column names that point at a table under another name.
+FK_NAME_ALIASES = {'manager_id': 'emp_id', 'employee_id': 'emp_id', 'vendor_id': 'partner_id'}
+
 async def resolve_fk_details(conn, table_name, column_name):
     fk_map = await get_fk_map(conn, table_name)
     if column_name in fk_map: return fk_map[column_name]['table'], fk_map[column_name]['pk']
@@ -186,15 +189,22 @@ async def resolve_fk_details(conn, table_name, column_name):
         return name
 
     col_stripped = get_base_name(column_name)
-            
+    for alias, real in FK_NAME_ALIASES.items():
+        if col_stripped == alias or col_stripped.endswith('_' + alias):
+            col_stripped = col_stripped[:-len(alias)] + real
+            break
+
+    best = None  # qualified names like base_uom_id / mgr_emp_id fall back to the longest pk name they end with
     for t_name, pk_col in SCHEMA_CACHE["pks"].items():
         if pk_col == column_name:
             return t_name, pk_col
         pk_stripped = get_base_name(pk_col)
         if col_stripped == pk_stripped:
             return t_name, pk_col
-            
-    return None, None
+        if '_' in pk_stripped and col_stripped.endswith('_' + pk_stripped) and (best is None or len(pk_stripped) > len(get_base_name(best[1]))):
+            best = (t_name, pk_col)
+
+    return best or (None, None)
 
 async def get_fk_display_dict(conn, f_table, f_pk, specific_ids=None, company_id=None):
     if "display_cols" not in SCHEMA_CACHE: SCHEMA_CACHE["display_cols"] = {}
@@ -244,9 +254,6 @@ async def get_fk_display_dict(conn, f_table, f_pk, specific_ids=None, company_id
         return [{"id": str(r['id']), "name": f"{r['name']} (ID: {r['id']})"} for r in rows]
 
 async def get_dropdown_options(conn, table_name, column_name, preloaded_lookups=None, company_id=None):
-    if column_name.endswith('_org_id') or column_name == 'pos_org_id':
-        return []
-        
     # 1. Dynamic Canonical Lookup System Check (Cached / In-Memory)
     lookup_code = resolve_lookup_type(column_name)
     raw_upper = column_name.upper()
