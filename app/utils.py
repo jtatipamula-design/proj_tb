@@ -238,6 +238,16 @@ def audit_stamp(schema_map, user_id, username, now, is_insert):
             out[col] = str(username)[:info.get('character_maximum_length') or 50]
     return out
 
+def field_label(column_name):
+    """A column as the form labels it: pnrm_doc_module_code -> 'Doc Module Code'."""
+    return str(column_name).split('_', 1)[-1].replace('_', ' ').title()
+
+class PayloadError(ValueError):
+    """A submitted value the column cannot hold; the message names the field as the form labels it."""
+    def __init__(self, column, problem):
+        super().__init__(f"'{field_label(column)}' {problem}")
+        self.column = column
+
 def _sanitize_payload(data, pk_column, schema_map, is_update=False):
     clean_data = {}
     for k, v in data.items():
@@ -297,36 +307,47 @@ def _sanitize_payload(data, pk_column, schema_map, is_update=False):
             if isinstance(v, str) and v:
                 try:
                     parsed_dt = datetime.strptime(v, '%Y-%m-%d')
-                    v = parsed_dt.date() if target_type == 'date' else parsed_dt
                 except ValueError:
                     try:
                         parsed_dt = datetime.fromisoformat(v)
-                        v = parsed_dt.date() if target_type == 'date' else parsed_dt
                     except ValueError:
-                        pass
+                        raise PayloadError(k, "must be a date (YYYY-MM-DD).")
+                v = parsed_dt.date() if target_type == 'date' else parsed_dt
             elif isinstance(v, datetime) and target_type == 'date':
                 v = v.date()
 
-        # 3. String length truncation & status normalization
-        if isinstance(v, str) and max_len is not None:
+        # 3. Status words and length. Data is never cut short silently: too long is refused.
+        if isinstance(v, str) and max_len is not None and not _is_password_column(k):
             if "status" in k and v.lower() == "active": v = "ACT"
             elif "status" in k and v.lower() == "inactive": v = "INA"
-            else: v = v[:max_len]
-        
-        # 4. Numeric and integer normalization
+            elif len(v) > max_len:
+                raise PayloadError(k, f"can be at most {max_len} characters (you entered {len(v)}).")
+
+        # 4. Numbers. A value that is not a number is refused, never stored as empty or rounded.
         if target_type in ('integer', 'bigint', 'smallint'):
             if isinstance(v, bool):
                 clean_data[k] = int(v)
             else:
                 try:
-                    clean_data[k] = int(Decimal(str(v).strip()))
-                except (InvalidOperation, ValueError, TypeError, OverflowError):
-                    clean_data[k] = None
+                    num = Decimal(str(v).strip())
+                except (InvalidOperation, ValueError, TypeError):
+                    raise PayloadError(k, "must be a whole number.")
+                if not num.is_finite() or num != num.to_integral_value():
+                    raise PayloadError(k, "must be a whole number.")
+                clean_data[k] = int(num)
         elif target_type == 'numeric' and isinstance(v, str):
             try:
-                clean_data[k] = Decimal(v.strip())
+                num = Decimal(v.strip())
             except InvalidOperation:
-                clean_data[k] = None
+                raise PayloadError(k, "must be a number.")
+            if not num.is_finite():
+                raise PayloadError(k, "must be a number.")
+            clean_data[k] = num
+        elif target_type in ('real', 'double precision') and isinstance(v, str):
+            try:
+                clean_data[k] = float(v.strip())
+            except ValueError:
+                raise PayloadError(k, "must be a number.")
         else:
             clean_data[k] = v
 
@@ -379,7 +400,9 @@ def approval_record_id(record_id):
 
 def workflow_status_column(column_names):
     """The column an approval workflow drives (first *_status / status / *_state), or None."""
-    return next((c for c in column_names if c.lower().endswith(('_status', '_state')) or c.lower() == 'status'), None)
+    # *_record_status only marks a record retired (ACT/INA); approvals never drive it.
+    return next((c for c in column_names if (c.lower().endswith(('_status', '_state')) or c.lower() == 'status')
+                 and not c.lower().endswith('_record_status')), None)
 
 async def get_approval_setup(conn, table_name: str, user_id):
     """The active approval setup governing table_name for the user's company, or None."""

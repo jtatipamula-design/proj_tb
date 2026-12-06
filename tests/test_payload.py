@@ -12,6 +12,7 @@ import pytest
 import app.utils as app_utils
 
 from app.utils import (
+    PayloadError,
     _sanitize_payload,
     generate_csrf_token,
     get_client_ip,
@@ -59,7 +60,18 @@ def test_numeric_is_exact_decimal():
 def test_integer_parsing():
     assert clean({"qty": "42"})["qty"] == 42
     assert clean({"qty": "12345678901234567890"})["qty"] == 12345678901234567890
-    assert clean({"qty": "abc"})["qty"] is None
+
+
+def test_bad_values_are_refused_not_altered():
+    # Each would previously have been saved changed (NULL, rounded or cut short) with no warning.
+    cases = {"qty": "abc", "price": "12,5", "due": "25-09-2005", "name": "x" * 51}
+    for col, val in cases.items():
+        with pytest.raises(PayloadError):
+            clean({col: val})
+    with pytest.raises(PayloadError, match="'Qty' must be a whole number"):
+        clean({"qty": "12.5"})
+    assert clean({"qty": "12.0"})["qty"] == 12
+    assert clean({"name": "x" * 50})["name"] == "x" * 50
 
 
 def test_boolean_on_is_true():

@@ -60,3 +60,29 @@ def test_unknown_errors_stay_generic():
     msg, status = db_error_response(RuntimeError("UPDATE t SET x = 1 -- raw sql"), False)
     assert status == 400 and "raw sql" not in msg and msg.startswith("Could not save")
     assert db_error_response(RuntimeError("boom"), True) == ("Could not delete the record.", 400)
+
+
+def _cols(*specs):
+    return [{"column_name": n, "data_type": t, "character_maximum_length": m} for n, t, m in specs]
+
+
+def test_retire_skips_status_whose_check_list_has_no_inactive():
+    from app.routes.api import retire_target
+    cols = _cols(("pcv_id", "integer", None), ("pcv_result_status", "character varying", 10),
+                 ("pcv_record_status", "character varying", 3))
+    allowed = {"pcv_result_status": ["Pass", "Fail", "OOS"], "pcv_record_status": ["ACT", "INA"]}
+    assert retire_target(cols, allowed) == ("pcv_record_status", "INA")
+    assert retire_target(_cols(("x_status", "character varying", 1)), {}) == ("x_status", "I")
+    assert retire_target(_cols(("x_is_active", "boolean", None)), {}) == ("x_is_active", False)
+
+
+def test_no_retire_column_means_no_delete():
+    from app.routes.api import retire_target
+    cols = _cols(("pcv_id", "integer", None), ("pcv_result_status", "character varying", 10))
+    assert retire_target(cols, {"pcv_result_status": ["Pass", "Fail"]}) is None
+
+
+def test_record_status_is_not_the_workflow_column():
+    from app.utils import workflow_status_column
+    assert workflow_status_column(["pcv_record_status", "pcv_state"]) == "pcv_state"
+    assert workflow_status_column(["pcv_record_status"]) is None

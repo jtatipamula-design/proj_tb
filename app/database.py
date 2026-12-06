@@ -219,11 +219,9 @@ async def get_fk_display_dict(conn, f_table, f_pk, specific_ids=None, company_id
             if c.endswith('_name') or c == 'name':
                 display_col = c
                 break
-        status_col = None
-        for c in col_names:
-            if c.endswith('_status') or c == 'status':
-                status_col = c
-                break
+        # The retire flag (migration 010) wins over a business status such as Pass/Fail/OOS.
+        status_col = next((c for c in col_names if c.endswith('_record_status')), None) \
+            or next((c for c in col_names if c.endswith('_status') or c == 'status'), None)
         company_col = None
         if f_table != 'phc_companies_t':
             company_col = next((c for c in col_names if (c.endswith('_company_id') or c == 'company_id') and c != f_pk), None)
