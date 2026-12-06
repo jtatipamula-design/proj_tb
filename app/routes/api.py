@@ -1,4 +1,5 @@
 import json
+import re
 import bcrypt
 import time
 from datetime import datetime
@@ -99,7 +100,11 @@ def row_version_conflict(client_version, current_modified_at):
 def db_error_response(exc, is_delete):
     """(message, http_status) for a failed write; never exposes raw SQL or exception text."""
     if isinstance(exc, pgexc.UniqueViolationError):
-        what = getattr(exc, 'column_name', None) or getattr(exc, 'constraint_name', None) or 'value'
+        # detail reads 'Key (col_a, col_b)=(...) already exists.'; name the fields as the form labels them
+        m = re.match(r'Key \((.+?)\)=', getattr(exc, 'detail', None) or '')
+        cols = [c.strip().strip('"') for c in m.group(1).split(',')] if m else []
+        labels = [c.split('_', 1)[-1].replace('_', ' ').title() for c in cols if 'company_id' not in c]
+        what = ', '.join(labels) or getattr(exc, 'column_name', None) or getattr(exc, 'constraint_name', None) or 'value'
         return f"A record with the same {what} already exists.", 409
     if isinstance(exc, pgexc.ForeignKeyViolationError):
         return ("This record is referenced by other records and cannot be deleted." if is_delete

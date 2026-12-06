@@ -32,6 +32,8 @@ def test_unique_violation():
     e = pgexc.UniqueViolationError("duplicate key value violates unique constraint")
     e.constraint_name = "pxx_code_key"
     assert db_error_response(e, False) == ("A record with the same pxx_code_key already exists.", 409)
+    e.detail = "Key (pnrm_company_id, pnrm_doc_module_code, pnrm_doc_number_type)=(1001, AP, INV) already exists."
+    assert db_error_response(e, False) == ("A record with the same Doc Module Code, Doc Number Type already exists.", 409)
 
 
 def test_foreign_key_violation_depends_on_action():
