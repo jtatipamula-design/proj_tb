@@ -472,7 +472,7 @@
                                 </div>
 
                             {# 7. DATES #}
-                            {% elif 'date' in col.data_type or 'timestamp' in col.data_type or 'date' in col.column_name.lower() %}
+                            {% elif 'date' in col.data_type or 'timestamp' in col.data_type %}
                                 <input type="date" id="{{ col.column_name }}" name="{{ col.column_name }}" class="sketch-input" 
                                     value="{{ (col.value|string)[:10] if col.value else '' }}"
                                     {% if not is_update and 'start' in col.column_name.lower() %}data-auto-today="true"{% endif %}
