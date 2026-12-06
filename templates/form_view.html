@@ -373,7 +373,7 @@
                             <label for="{{ col.column_name }}" class="form-label">
                                 <span>{{ col.label }} {% if col.required and not col.is_pk %}<span class="required-star">*</span>{% endif %}</span>
                                 {% if col.is_pk %}
-                                    {% set is_auto = col.data_type in ('integer', 'bigint', 'smallint') %}
+                                    {% set is_auto = col.pk_auto %}
                                     {% if is_auto %}
                                         <span class="text-[11px] font-mono" style="color: var(--color-mist);">(Auto-Assigned ID)</span>
                                     {% elif is_update %}
@@ -384,7 +384,7 @@
 
                             {# 1. PRIMARY KEY #}
                             {% if col.is_pk %}
-                                {% set is_auto = col.data_type in ('integer', 'bigint', 'smallint') %}
+                                {% set is_auto = col.pk_auto %}
                                 <input type="text" id="{{ col.column_name }}" name="{{ col.column_name }}" class="sketch-input" 
                                     value="{{ col.value if col.value is not none else '' }}" 
                                     {% if is_auto or is_update %}readonly{% endif %}
@@ -392,7 +392,7 @@
                                     {% if not is_auto and not is_update %}required{% endif %}>
 
                             {# 2. STATUS TOGGLE #}
-                            {% elif 'status' in col.column_name.lower() %}
+                            {% elif 'status' in col.column_name.lower() and not col.fixed_choices %}
                                 <div class="status-toggle">
                                     <input type="radio" id="{{ col.column_name }}_act" name="{{ col.column_name }}" value="ACT" {% if col.value == 'ACT' or not is_update %}checked{% endif %}>
                                     <label for="{{ col.column_name }}_act" class="status-act">Active</label>

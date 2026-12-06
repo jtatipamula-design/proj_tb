@@ -65,3 +65,16 @@ def test_org_from_other_company_rejected():
     assert _run(OrgConn({3: 7, 9: 8}), {"pmat_org_id": "9"}) == "That organization does not belong to your company."
     assert _run(OrgConn({3: 7}), {"pmat_org_id": "3"}) is None
     assert _run(OrgConn({3: 7}), {"pmat_org_id": "x"}) == "Invalid organization."
+
+
+class CheckConn:
+    async def fetch(self, q, table):
+        return [{"d": "CHECK (((pcv_status)::text = ANY ((ARRAY['In-Progress'::character varying, 'Completed'::character varying, 'It''s ok'::character varying])::text[])))"},
+                {"d": "CHECK ((pcv_qty > 0))"}]
+
+
+def test_check_constraint_values_become_options(monkeypatch):
+    monkeypatch.setitem(database.SCHEMA_CACHE, "checks", {})
+    opts = asyncio.run(database.get_check_options(CheckConn(), "pcv_x_t", "pcv_status"))
+    assert [o["id"] for o in opts] == ["In-Progress", "Completed", "It's ok"]
+    assert asyncio.run(database.get_check_options(CheckConn(), "pcv_x_t", "pcv_qty")) == []

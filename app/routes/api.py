@@ -107,8 +107,11 @@ def db_error_response(exc, is_delete):
         what = ', '.join(labels) or getattr(exc, 'column_name', None) or getattr(exc, 'constraint_name', None) or 'value'
         return f"A record with the same {what} already exists.", 409
     if isinstance(exc, pgexc.ForeignKeyViolationError):
-        return ("This record is referenced by other records and cannot be deleted." if is_delete
-                else "A referenced record does not exist."), 409
+        if is_delete:
+            return "This record is referenced by other records and cannot be deleted.", 409
+        m = re.match(r'Key \((\w+)\)=', getattr(exc, 'detail', None) or '')
+        field = f"'{m.group(1).split('_', 1)[-1].replace('_', ' ').title()}': the" if m else "The"
+        return f"{field} selected record does not exist. Create it first, then pick it here.", 409
     if isinstance(exc, pgexc.NotNullViolationError):
         return f"'{getattr(exc, 'column_name', None) or 'A mandatory field'}' is required.", 400
     if isinstance(exc, pgexc.StringDataRightTruncationError):

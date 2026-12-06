@@ -1,6 +1,7 @@
 import os
 import glob
 import time
+import re
 import asyncpg
 from app.config import DATABASE_URL, SCHEMA_MUTATING_TABLES, LOOKUP_CACHE_TTL, logger
 from app.utils import quote_ident, resolve_lookup_type
@@ -12,6 +13,7 @@ SCHEMA_CACHE = {
     "pks": {},
     "fks": {},
     "display_cols": {},
+    "checks": {},
     "cols_map": None
 }
 
@@ -35,6 +37,7 @@ def clear_schema_cache():
     SCHEMA_CACHE["schema_maps"].clear()
     SCHEMA_CACHE["pks"].clear()
     SCHEMA_CACHE["fks"].clear()
+    SCHEMA_CACHE.setdefault("checks", {}).clear()
     SCHEMA_CACHE["display_cols"].clear()
     SCHEMA_CACHE["cols_map"] = None
     SCHEMA_CACHE["pks_loaded"] = False
@@ -253,7 +256,30 @@ async def get_fk_display_dict(conn, f_table, f_pk, specific_ids=None, company_id
         rows = await conn.fetch(q, *params)
         return [{"id": str(r['id']), "name": f"{r['name']} (ID: {r['id']})"} for r in rows]
 
+async def get_check_options(conn, table_name, column_name):
+    """Values a CHECK constraint allows for this column (col = ANY (ARRAY['a', 'b'])), else []."""
+    checks = SCHEMA_CACHE.setdefault("checks", {})
+    if table_name not in checks:
+        by_col = {}
+        try:
+            rows = await conn.fetch(
+                "SELECT pg_get_constraintdef(c.oid) AS d FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid "
+                "WHERE c.contype = 'c' AND t.relname = $1", table_name)
+        except Exception:
+            rows = []
+        for r in rows:
+            m = re.search(r"\(+(\w+)\)?::text = ANY \(\(?ARRAY\[(.*)\]", r['d'])
+            if m:
+                by_col[m.group(1)] = [v.replace("''", "'") for v in re.findall(r"'((?:[^']|'')*)'::", m.group(2))]
+        checks[table_name] = by_col
+    return [{"id": v, "name": v} for v in checks[table_name].get(column_name, [])]
+
 async def get_dropdown_options(conn, table_name, column_name, preloaded_lookups=None, company_id=None):
+    # 0. A CHECK constraint's fixed list is the only set of values the database will accept.
+    fixed = await get_check_options(conn, table_name, column_name)
+    if fixed:
+        return fixed
+
     # 1. Dynamic Canonical Lookup System Check (Cached / In-Memory)
     lookup_code = resolve_lookup_type(column_name)
     raw_upper = column_name.upper()
