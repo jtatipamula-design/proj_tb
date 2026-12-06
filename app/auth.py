@@ -1,3 +1,4 @@
+import re
 import time
 from functools import wraps
 import jwt
@@ -27,6 +28,10 @@ def clear_auth_cache():
 
 # Register callback so database schema clear can flush auth cache without circular dependencies
 register_auth_cache_clear_cb(clear_auth_cache)
+
+def natural_key(text):
+    """Case-insensitive sort key that orders numbers by value: '2-Types' before '10-SKUs'."""
+    return [(0, int(p), '') if p.isdigit() else (1, 0, p) for p in re.split(r'(\d+)', str(text or '').lower()) if p]
 
 async def build_modules_tree(conn, all_tables, table_modules, schema_cols_map):
     """Constructs the hierarchical module and screen navigation tree with icons and cached search indexing."""
@@ -79,7 +84,9 @@ async def build_modules_tree(conn, all_tables, table_modules, schema_cols_map):
             "name": tbl_name,
             "search_terms": search_str
         })
-    return dict(sorted(modules_tree.items())), schema_cols_map
+    for mod in modules_tree.values():
+        mod["screens"].sort(key=lambda scr: natural_key(scr["name"]))
+    return dict(sorted(modules_tree.items(), key=lambda kv: natural_key(kv[0]))), schema_cols_map
 
 async def get_authorized_tables(conn, user_id, role):
     auth_tables = {}

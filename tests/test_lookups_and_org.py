@@ -78,3 +78,12 @@ def test_check_constraint_values_become_options(monkeypatch):
     opts = asyncio.run(database.get_check_options(CheckConn(), "pcv_x_t", "pcv_status"))
     assert [o["id"] for o in opts] == ["In-Progress", "Completed", "It's ok"]
     assert asyncio.run(database.get_check_options(CheckConn(), "pcv_x_t", "pcv_qty")) == []
+
+
+def test_sidebar_natural_order():
+    from app.auth import natural_key
+    names = ["Countries Master", "10-Product SKUs", "2-Product Sub Categories", "1-Product Category",
+             "5B-Product Attributes Details Template", "5A-Product Attributes Master Template", "item type"]
+    assert sorted(names, key=natural_key) == [
+        "1-Product Category", "2-Product Sub Categories", "5A-Product Attributes Master Template",
+        "5B-Product Attributes Details Template", "10-Product SKUs", "Countries Master", "item type"]
