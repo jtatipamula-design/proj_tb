@@ -33,7 +33,8 @@ async def readiness_check(request):
                 }))
     except Exception as e:
         logger.error(f"Readiness probe error: {e}")
-        return add_security_headers(response.json({"status": "unready", "error": str(e)}, status=503))
+        # Unauthenticated endpoint: the error text can name the database host, so it stays in the log only.
+        return add_security_headers(response.json({"status": "unready", "error": "Database unreachable"}, status=503))
     return add_security_headers(response.json({"status": "unready"}, status=503))
 
 # -----------------------------------------------------------------------------

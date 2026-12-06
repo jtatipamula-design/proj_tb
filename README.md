@@ -13,7 +13,7 @@ Screens are dynamic CRUD views over database tables registered in `phc_screens_t
 | `DATABASE_URL` | yes | PostgreSQL connection string |
 | `JWT_SECRET` | yes | Long random string. The server refuses to start without it. |
 | `PORT` | no | Defaults to `10000` |
-| `WORKERS` | no | Sanic worker count, defaults to `1` |
+| `WORKERS` | no | Sanic worker count, defaults to `1`. Keep it at `1`: login limits and caches are per process (see `app/config.py`). |
 
 Put these in a `.env` file at the repo root for local development (it is git-ignored and must never be committed).
 

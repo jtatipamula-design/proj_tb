@@ -32,12 +32,16 @@ def test_unique_violation():
     e = pgexc.UniqueViolationError("duplicate key value violates unique constraint")
     e.constraint_name = "pxx_code_key"
     assert db_error_response(e, False) == ("A record with the same pxx_code_key already exists.", 409)
+    e.detail = "Key (pnrm_company_id, pnrm_doc_module_code, pnrm_doc_number_type)=(1001, AP, INV) already exists."
+    assert db_error_response(e, False) == ("A record with the same Doc Module Code, Doc Number Type already exists.", 409)
 
 
 def test_foreign_key_violation_depends_on_action():
     e = pgexc.ForeignKeyViolationError("violates foreign key constraint")
     assert db_error_response(e, True) == ("This record is referenced by other records and cannot be deleted.", 409)
-    assert db_error_response(e, False) == ("A referenced record does not exist.", 409)
+    assert db_error_response(e, False) == ("The selected record does not exist. Create it first, then pick it here.", 409)
+    e.detail = 'Key (pcv_product_id)=(1) is not present in table "pcv_production_products_t".'
+    assert db_error_response(e, False) == ("'Product Id': the selected record does not exist. Create it first, then pick it here.", 409)
 
 
 def test_not_null_names_the_column():

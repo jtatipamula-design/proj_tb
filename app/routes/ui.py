@@ -3,7 +3,7 @@ from sanic import Blueprint, response
 from sanic.exceptions import NotFound
 from app.utils import render_template, quote_ident, add_security_headers, resolve_lookup_type, safe_cast_pk, get_approval_workflow_info, get_approval_setup, workflow_status_column, _is_password_column, audit_column_kind, find_audit_column
 from app.auth import check_auth
-from app.database import get_pk_column, get_table_columns, get_dropdown_options, SCHEMA_CACHE, clear_schema_cache, get_all_lookups, resolve_fk_details, get_fk_display_dict
+from app.database import get_check_options, get_pk_column, get_table_columns, get_dropdown_options, SCHEMA_CACHE, clear_schema_cache, get_all_lookups, resolve_fk_details, get_fk_display_dict
 from app.routes.api import get_company_scope, company_clause
 from app.query import parse_list_args, build_list_query
 import urllib.parse
@@ -332,6 +332,9 @@ async def render_form(request, table_name, is_update=False, pk_val=None):
 
             options = await get_dropdown_options(conn, table_name, cname, preloaded_lookups=lookup_map, company_id=user_company)
 
+            if not is_update and not val and cname.endswith('_org_id') and len(options) == 1:
+                val = options[0]['id']  # the user's company has one org: default to it
+
             json_options = None
             if table_name == 'phc_role_screen_assignment_t' and cname == 'prs_screen_id' and not is_update:
                 json_options = await get_dropdown_options(conn, table_name, cname, preloaded_lookups=lookup_map, company_id=user_company)
@@ -343,8 +346,11 @@ async def render_form(request, table_name, is_update=False, pk_val=None):
                 "data_type": c['data_type'],
                 "required": c['is_nullable'] == 'NO' and 'default' not in cname.lower(),
                 "is_pk": cname == pk_column,
+                # only a key the database generates is locked; a natural key (ISO code, etc.) is typed in
+                "pk_auto": bool(str(c.get('column_default') or '').strip() or c.get('is_identity') == 'YES'),
                 "value": val,
                 "options": options,
+                "fixed_choices": bool(await get_check_options(conn, table_name, cname)),
                 "json_options": json_options,
                 "is_file": is_file
             }
