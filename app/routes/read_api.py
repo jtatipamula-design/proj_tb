@@ -1,10 +1,11 @@
 """Read-only JSON API: list and single-record GET for any authorized table."""
 import urllib.parse
 from sanic import Blueprint, response
-from app.utils import quote_ident, add_security_headers, safe_cast_pk, _is_password_column
+from app.utils import (quote_ident, add_security_headers, safe_cast_pk, _is_password_column, field_label,
+                       audit_column_kind, workflow_status_column, resolve_lookup_type, get_approval_setup)
 from app.auth import check_auth
-from app.database import get_pk_column, get_table_columns
-from app.routes.api import get_company_scope, company_clause
+from app.database import get_pk_column, get_table_columns, get_check_options, get_all_lookups, resolve_fk_details
+from app.routes.api import get_company_scope, company_clause, write_block_reason
 from app.query import parse_list_args, build_list_query
 
 read_api_bp = Blueprint("read_api_routes")
@@ -67,6 +68,93 @@ async def _table_context(request, conn, table_name):
         return _error("Table not found", 404)
     scope = await get_company_scope(conn, table_name, [c['column_name'] for c in columns_data], pk_column, request.ctx.user_id)
     return pk_column, columns_data, scope
+
+
+def column_note(name, pk_column, company_col, status_col):
+    """Why a client should not set this column itself, or None for an ordinary input column."""
+    if audit_column_kind(name):
+        return "Filled by the server on every save."
+    if name == company_col:
+        return "Always set to your company by the server."
+    if name == status_col:
+        return "Approval status: new records start as draft; change it only with POST /api/workflow/transition."
+    if name == pk_column:
+        return "Primary key."
+    return None
+
+
+def describe_column(c, pk_column, note, references, allowed):
+    auto = c.get('is_identity') == 'YES' or bool(str(c.get('column_default') or '').strip())
+    out = {
+        "name": c['column_name'],
+        "label": field_label(c['column_name']),
+        "type": c.get('data_type'),
+        "required": c.get('is_nullable') == 'NO' and not auto and not note,
+    }
+    if c.get('character_maximum_length'):
+        out["max_length"] = c['character_maximum_length']
+    if auto:
+        out["has_default"] = True
+    if note:
+        out["note"] = note
+    if references:
+        out["references"] = references
+    if allowed:
+        out["allowed_values"] = allowed
+    return out
+
+
+@read_api_bp.route('/api/schema', methods=['GET'], name="api_schema_index")
+@check_auth
+async def api_schema_index(request):
+    """Every table this user may open, with its screen name, module and whether they may write it."""
+    role, mods = request.ctx.role, request.ctx.table_modules
+    tables = [{"table": t, "name": name, "module": mods.get(t), "writable": write_block_reason(t, role, mods.get(t)) is None}
+              for t, name in sorted(request.ctx.all_tables.items())]
+    return add_security_headers(response.json({"tables": tables}))
+
+
+@read_api_bp.route('/api/schema/<table_name>', methods=['GET'], name="api_schema_table")
+@check_auth
+async def api_schema_table(request, table_name):
+    """Columns of one table: types, required fields, links to other tables and allowed values."""
+    table_name = table_name.lower()
+    async with request.app.ctx.pool.acquire() as conn:
+        ctx = await _table_context(request, conn, table_name)
+        if not isinstance(ctx, tuple):
+            return ctx
+        pk_column, columns_data, scope = ctx
+        names = [c['column_name'] for c in columns_data]
+        setup = await get_approval_setup(conn, table_name, request.ctx.user_id)
+        status_col = workflow_status_column(names) if setup else None
+        lookups = await get_all_lookups(conn)
+        columns = []
+        for c in columns_data:
+            name = c['column_name']
+            if _is_password_column(name):
+                continue
+            note = column_note(name, pk_column, scope[0], status_col)
+            allowed = await get_check_options(conn, table_name, name)
+            if not allowed:
+                values = lookups.get(resolve_lookup_type(name)) or lookups.get(name.upper())
+                allowed = [{"id": k, "name": v} for k, v in (values or {}).items()]
+            ref = None
+            if name != pk_column and not allowed:
+                f_table, f_pk = await resolve_fk_details(conn, table_name, name)
+                if f_table:
+                    ref = {"table": f_table, "column": f_pk}
+            columns.append(describe_column(c, pk_column, note, ref, allowed))
+
+    mod = request.ctx.table_modules.get(table_name)
+    return add_security_headers(response.json({
+        "table": table_name,
+        "name": request.ctx.all_tables[table_name],
+        "module": mod,
+        "primary_key": pk_column,
+        "writable": write_block_reason(table_name, request.ctx.role, mod) is None,
+        "approval_workflow": bool(setup),
+        "columns": columns,
+    }))
 
 
 @read_api_bp.route('/api/<table_name>', methods=['GET'], name="api_list")

@@ -7,7 +7,7 @@ from asyncpg import exceptions as pgexc
 from sanic import Blueprint, response
 from sanic.exceptions import NotFound
 from app.config import logger, ADMIN_ONLY_TABLES, READ_ONLY_TABLES
-from app.utils import quote_ident, add_security_headers, _sanitize_payload, PayloadError, get_client_ip, validate_uploaded_file, get_approval_workflow_info, get_approval_setup, approval_record_id, workflow_status_column, audit_stamp, find_audit_column, log_audit_event, dispatch_notification, validate_csrf_token, safe_cast_pk, validate_password_strength
+from app.utils import quote_ident, add_security_headers, _sanitize_payload, PayloadError, get_client_ip, validate_uploaded_file, get_approval_workflow_info, get_approval_setup, approval_record_id, workflow_status_column, audit_stamp, find_audit_column, log_audit_event, dispatch_notification, csrf_ok, safe_cast_pk, validate_password_strength
 from app.auth import check_auth, check_login_rate_limit, record_login_attempt
 from app.database import get_pk_column, get_table_columns, invalidate_caches_for_table, get_check_options, SCHEMA_CACHE
 import urllib.parse
@@ -196,7 +196,7 @@ async def process_api_action(request, table_name, pk_val):
     if isinstance(client_csrf, list):
         client_csrf = client_csrf[0]
 
-    if not validate_csrf_token(client_csrf, session_id):
+    if not csrf_ok(request, client_csrf):
         logger.warning(f"CSRF rejection: user_id={user_id}, table={table_name}, method={method}")
         return add_security_headers(response.json({
             "error": "Invalid or expired security token (CSRF). Please refresh the page and try again."
@@ -450,6 +450,9 @@ async def process_api_action(request, table_name, pk_val):
                 res = response.json({"status": "success"})
                 res.headers["HX-Redirect"] = f"/table/{table_name}"
                 return add_security_headers(res)
+            elif getattr(request.ctx, 'api_key_id', None) is not None or 'application/json' in (request.headers.get('accept') or ''):
+                record_id = clean_data.get(pk_column) if method == 'POST' else cast_pk
+                return add_security_headers(response.json({"status": "success", "id": str(record_id) if record_id is not None else None}))
             else:
                 return add_security_headers(response.redirect(f"/table/{table_name}"))
             
@@ -540,7 +543,7 @@ async def api_workflow_transition(request):
     
     data = request.json or {}
     client_csrf = request.headers.get("X-CSRF-Token") or request.headers.get("x-csrf-token") or data.get('csrf_token')
-    if not validate_csrf_token(client_csrf, session_id):
+    if not csrf_ok(request, client_csrf):
         return add_security_headers(response.json({"error": "Invalid or expired CSRF token."}, status=403))
         
     table_name = str(data.get("table_name", "")).strip().lower()
@@ -785,7 +788,7 @@ async def get_user_notifications(request):
 @check_auth
 async def mark_notification_read(request, notif_id):
     client_csrf = request.headers.get("X-CSRF-Token") or request.headers.get("x-csrf-token")
-    if not validate_csrf_token(client_csrf, request.ctx.session_id):
+    if not csrf_ok(request, client_csrf):
         return add_security_headers(response.json({"error": "Invalid CSRF token"}, status=403))
         
     try:

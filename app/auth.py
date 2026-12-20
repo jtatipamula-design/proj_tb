@@ -1,3 +1,4 @@
+import hashlib
 import re
 import time
 from functools import wraps
@@ -147,6 +148,35 @@ async def get_authorized_tables(conn, user_id, role):
 
     return auth_tables, table_modules
 
+def hash_api_key(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+
+async def _auth_api_key(request, raw_key):
+    """Fills request.ctx for the owner of a Bearer API key; False if the key is unknown or revoked, or the user inactive."""
+    pool = getattr(request.app.ctx, 'pool', None)
+    if not raw_key or pool is None:
+        return False
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("""
+            UPDATE phc_api_keys_t k SET pak_last_used_at = CURRENT_TIMESTAMP
+            FROM phc_users_t u
+            WHERE k.pak_key_hash = $1 AND k.pak_revoked_at IS NULL AND u.pus_user_id = k.pak_user_id
+            RETURNING k.pak_key_id, u.pus_user_id, u.pus_user_name, u.pus_user_type, u.pus_status
+        """, hash_api_key(raw_key))
+        if not row or row['pus_status'] == 'INA':
+            return False
+        role = row['pus_user_type'] or 'STD'
+        auth_tables, table_modules = await get_authorized_tables(conn, row['pus_user_id'], role)
+    request.ctx.user_id = row['pus_user_id']
+    request.ctx.username = row['pus_user_name']
+    request.ctx.session_id = None
+    request.ctx.api_key_id = row['pak_key_id']
+    request.ctx.role = role
+    request.ctx.all_tables = auth_tables
+    request.ctx.table_modules = table_modules
+    request.ctx.modules_tree = {}
+    return True
+
 def check_auth(f):
     @wraps(f)
     async def decorated_function(request, *args, **kwargs):
@@ -158,6 +188,12 @@ def check_auth(f):
             res = response.redirect("/login")
             res.delete_cookie("auth_token", path="/")
             return add_security_headers(res)
+
+        auth_header = request.headers.get("authorization") or ""
+        if auth_header[:7].lower() == "bearer ":
+            if not await _auth_api_key(request, auth_header[7:].strip()):
+                return unauth_response(request)
+            return await f(request, *args, **kwargs)
 
         token = request.cookies.get("auth_token")
         if not token:

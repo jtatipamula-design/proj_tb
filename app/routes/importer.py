@@ -4,7 +4,7 @@ from datetime import datetime
 from sanic import Blueprint, response
 from sanic.exceptions import NotFound
 from app.config import logger, MAX_UPLOAD_SIZE
-from app.utils import render_template, quote_ident, add_security_headers, _sanitize_payload, PayloadError, get_client_ip, log_audit_event, validate_csrf_token, get_approval_setup, audit_stamp
+from app.utils import render_template, quote_ident, add_security_headers, _sanitize_payload, PayloadError, get_client_ip, log_audit_event, csrf_ok, get_approval_setup, audit_stamp
 from app.auth import check_auth
 from app.database import get_pk_column, get_table_columns, invalidate_caches_for_table, SCHEMA_CACHE
 from app.routes.api import get_company_scope, apply_org_scope, write_block_reason, insert_pk_missing, apply_workflow_status_rule
@@ -121,7 +121,7 @@ async def import_upload(request, table_name):
     session_username = getattr(request.ctx, 'username', None) or 'System'
 
     client_csrf = request.headers.get("X-CSRF-Token") or (request.form.get('csrf_token') if request.form else None)
-    if not validate_csrf_token(client_csrf, getattr(request.ctx, 'session_id', None)):
+    if not csrf_ok(request, client_csrf):
         logger.warning(f"CSRF rejection: user_id={user_id}, table={table_name}, import")
         return _err("Invalid or expired security token (CSRF). Please refresh the page and try again.", 403)
 

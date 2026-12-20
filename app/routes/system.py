@@ -54,8 +54,14 @@ async def openapi_spec(request):
     async with request.app.ctx.pool.acquire() as conn:
         auth_tables = request.ctx.all_tables
         
-        paths = {}
-        tags = []
+        paths = {
+            "/api/schema": {"get": {"tags": ["schema"], "summary": "Tables you may open, with module and write access",
+                                    "responses": {"200": {"description": "Object with tables"}}}},
+            "/api/schema/{table}": {"get": {"tags": ["schema"], "summary": "Columns of one table: types, required, links, allowed values",
+                                            "parameters": [{"name": "table", "in": "path", "required": True, "schema": {"type": "string"}}],
+                                            "responses": {"200": {"description": "Table description"}}}},
+        }
+        tags = [{"name": "schema"}]
         for table_name in auth_tables.keys():
             tags.append({"name": table_name})
             
@@ -104,10 +110,13 @@ async def openapi_spec(request):
         "info": {
             "title": "Brihas ERP Dynamic API",
             "version": "1.0.0",
-            "description": "Dynamically generated API based on authorized tables."
+            "description": "Dynamically generated API based on authorized tables. Scripts and AI agents send "
+                           "'Authorization: Bearer <API key>' (see scripts/api_keys.py); browser sessions use the login cookie and an X-CSRF-Token header."
         },
+        "components": {"securitySchemes": {"apiKey": {"type": "http", "scheme": "bearer"}}},
+        "security": [{"apiKey": []}],
         "tags": tags,
         "paths": paths
     }
     return add_security_headers(response.json(openapi))
-
+

@@ -87,3 +87,10 @@ def test_sidebar_natural_order():
     assert sorted(names, key=natural_key) == [
         "1-Product Category", "2-Product Sub Categories", "5A-Product Attributes Master Template",
         "5B-Product Attributes Details Template", "10-Product SKUs", "Countries Master", "item type"]
+
+
+def test_only_a_records_own_status_uses_the_general_status_list():
+    for col in ("status", "pem_status", "pcv_record_status"):
+        assert resolve_lookup_type(col) == "GEN_STATUS"
+    assert resolve_lookup_type("pem_marital_status") == "MARITAL_STATUS"
+    assert resolve_lookup_type("pcv_result_status") == "RESULT_STATUS"  # callers then try PCV_RESULT_STATUS
