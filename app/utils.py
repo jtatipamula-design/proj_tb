@@ -1,3 +1,4 @@
+import re
 import os
 import json
 import hmac
@@ -98,6 +99,13 @@ def validate_csrf_token(provided_token: str, session_id: str) -> bool:
         return False
     return hmac.compare_digest(str(provided_token).strip(), generate_csrf_token(session_id))
 
+def csrf_ok(request, provided_token) -> bool:
+    """CSRF check for a state-changing request. API-key (Bearer) requests carry no cookies,
+    so a forged cross-site request cannot use them and they need no token."""
+    if getattr(request.ctx, 'api_key_id', None) is not None:
+        return True
+    return validate_csrf_token(provided_token, getattr(request.ctx, 'session_id', None))
+
 def validate_password_strength(password: str) -> tuple:
     """Enforces enterprise password complexity requirements."""
     if not password or len(password) < 8:
@@ -189,8 +197,9 @@ def resolve_lookup_type(column_name: str) -> str:
         return ""
     col_clean = column_name.lower().strip()
     
-    # 1. Universal status pattern
-    if col_clean.endswith('_status') or col_clean == 'status':
+    # 1. A record's own status (pem_status, pcv_record_status) uses the general status list; a named one
+    #    (pem_marital_status, pcv_result_status) falls through to its own lookup.
+    if col_clean == 'status' or re.fullmatch(r'[a-z0-9]{1,4}_(record_)?status', col_clean):
         return "GEN_STATUS"
 
     # Unit-of-measure codes share one lookup; *_uom_id columns are FKs to the UOM master instead.

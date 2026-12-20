@@ -39,6 +39,33 @@ After adding or changing Tailwind classes in `templates/`, rebuild it with the
 tailwindcss -c tailwind.config.js -o static/app.css --minify
 ```
 
+## AI agents and scripts
+
+The JSON API (`/api/...`, described at `/openapi.json`) also accepts `Authorization: Bearer <API key>`.
+A key acts as its user: same screens, company scope and write rules, and every change is in the audit trail under that user.
+Bearer requests need no CSRF token. Keys cannot change passwords, and revoking one takes effect on the next request.
+
+1. Create a dedicated user for the agent (e.g. `aibot`) in the UI and give it a role with only the screens it needs.
+   Give it a long random password and do not keep it: then nobody can sign in as it or give its electronic signature, so approvals that need one stay with people.
+2. Create a key (shown once, only its hash is stored):
+
+   ```bash
+   python scripts/api_keys.py create aibot "Claude assistant"
+   python scripts/api_keys.py list
+   python scripts/api_keys.py revoke <key_id>
+   ```
+
+3. Connect an AI assistant through the MCP server in `scripts/mcp_server.py` (standard library only, runs on the assistant's machine).
+   It offers these tools: list_tables, describe_table, search_records, get_record, record_history, my_notifications, create_record, update_record, retire_record and workflow_transition.
+
+   ```bash
+   claude mcp add erp --env ERP_URL=https://your-erp.example.com --env ERP_API_KEY=erp_... -- python scripts/mcp_server.py
+   ```
+
+   For Claude Desktop, add the same command and env to `claude_desktop_config.json` under `mcpServers`.
+
+`GET /api/schema` lists the tables you may open. `GET /api/schema/<table>` describes one table's columns: type, required, max length, allowed values, the table a column links to, and the columns the server fills itself.
+
 ## Tests
 
 ```bash
